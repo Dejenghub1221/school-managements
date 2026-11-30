@@ -3,7 +3,7 @@ import { api } from '../api/index.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { Icon } from '../icons.jsx';
-import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, ExportImportControls } from '../components/index.js';
+import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, ExportImportControls, SearchInput } from '../components/index.js';
 
 const PER = 8;
 const today = new Date().toISOString().slice(0, 10);
@@ -389,12 +389,12 @@ export default function Fees() {
       </div>
 
       <div className="tb">
-        <input
-          type="search"
+        <SearchInput
           placeholder="Search fees"
-          aria-label="Search fees"
+          ariaLabel="Search fees"
           value={q}
           onChange={e => { setQ(e.target.value); setPg(1); }}
+          onClear={() => { setQ(''); setPg(1); }}
         />
         <select
           aria-label="Filter by status"
@@ -549,16 +549,17 @@ export default function Fees() {
                             <>
                               <button
                                 type="button"
-                                className="btn sm icon-btn edit-btn"
+                                className="act-pill act-pill-edit"
                                 title="Edit"
                                 aria-label={`Edit fee record ${r.id}`}
                                 onClick={() => setModal({ type: 'form', row: r })}
                               >
                                 <Icon name="edit" />
+                                <span>Edit</span>
                               </button>
                               <button
                                 type="button"
-                                className="btn sm icon-btn del-btn"
+                                className="act-trash"
                                 title="Delete"
                                 aria-label={`Delete fee record ${r.id}`}
                                 onClick={() => setModal({ type: 'del', row: r })}

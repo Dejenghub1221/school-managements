@@ -116,7 +116,8 @@ export async function login(req, res) {
       permissions: permissions(user.role)
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Login request failed:', err);
+    res.status(500).json({ error: 'Unable to sign in due to a server error.' });
   }
 }
 

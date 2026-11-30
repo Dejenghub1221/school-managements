@@ -3,11 +3,12 @@ import { useSearchParams } from 'react-router-dom';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { api } from '../api/index.js';
-import { Badge, Modal, Skeleton, Toast, ConfirmModal, ExportImportControls } from '../components/index.js';
+import { Badge, Modal, Skeleton, Toast, ConfirmModal, ExportImportControls, SearchInput, IdBadgeModal, ActionSelectMenu } from '../components/index.js';
+import { ResourceLinkingTab } from '../features/settings/ResourceLinkingTab.jsx';
 
 export default function Settings() {
   const { settings, updateSettings } = useSettings();
-  const { user, can } = useAuth();
+  const { user, can, updateUser } = useAuth();
   const write = can('settings');
   const isAdmin = user?.role === 'admin';
   const isTeacher = user?.role === 'teacher';
@@ -41,6 +42,8 @@ export default function Settings() {
   const [classes, setClasses] = useState(['7A', '7B', '8A', '8B', '9A', '9B', '10A', '10B']);
   const [accountModal, setAccountModal] = useState(false);
   const [linkParentModal, setLinkParentModal] = useState(false);
+  const [linkParentDefaultId, setLinkParentDefaultId] = useState('');
+  const [parentLinks, setParentLinks] = useState([]);
 
   // Create account modal state
   const [newAccRole, setNewAccRole] = useState('student');
@@ -86,13 +89,57 @@ export default function Settings() {
   const [deleteModalUser, setDeleteModalUser] = useState(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteReasonInput, setDeleteReasonInput] = useState('Administrative account deletion');
-  const [delFilter, setDelFilter] = useState('all'); // 'all' | 'N' | 'Y'
+  const [accountFilter, setAccountFilter] = useState('all'); // 'all' | 'active' | 'inactive' | 'disabled' | 'deleted'
+  const [accountsSearch, setAccountsSearch] = useState('');
 
   // Deleted users history & user activity audit modals
   const [deletedUsers, setDeletedUsers] = useState([]);
   const [deletedUsersModal, setDeletedUsersModal] = useState(false);
   const [userHistoryModalData, setUserHistoryModalData] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [userBadgeData, setUserBadgeData] = useState(null);
+
+  const openUserIdBadge = acc => {
+    const linked = acc.teacher_id
+      ? `Teacher: ${acc.linkedDetails?.name || acc.teacher_id} (${acc.teacher_id})`
+      : acc.student_id
+      ? `Student: ${acc.linkedDetails?.name || acc.student_id} (${acc.student_id}${acc.linkedDetails?.cls ? ` · ${acc.linkedDetails.cls}` : ''})`
+      : acc.parent_id
+      ? `Parent: ${acc.parent_id}`
+      : 'Unlinked';
+    const statusLabel = acc.del_flg === 'Y' ? 'Deleted' : acc.is_active !== false ? 'Active' : 'Disabled';
+    setUserBadgeData({
+      userId: acc.id,
+      entityLabel: acc.role ? `${acc.role.charAt(0).toUpperCase()}${acc.role.slice(1)} Account` : 'User Account',
+      id: `@${acc.username}`,
+      name: acc.name || acc.username,
+      status: statusLabel,
+      subtitle: acc.role || 'user',
+      avatar: acc.avatar || null,
+      details: [
+        ['Username', `@${acc.username}`],
+        ['Role', acc.role || '—'],
+        ['Linked Resource', linked],
+        ['Password Status', acc.password_status || 'Default'],
+        ['Created', acc.created_at ? new Date(acc.created_at).toLocaleDateString() : '—']
+      ]
+    });
+  };
+
+  const handleUserBadgeAvatarChange = async nextAvatar => {
+    if (!userBadgeData?.userId) return;
+    const res = await api(`/admin-actions/users/${userBadgeData.userId}/avatar`, {
+      method: 'POST',
+      body: { avatar: nextAvatar }
+    });
+    const savedAvatar = res?.avatar ?? nextAvatar ?? null;
+    setUserBadgeData(prev => (prev ? { ...prev, avatar: savedAvatar } : null));
+    if (user?.id === userBadgeData.userId && updateUser) {
+      updateUser({ avatar: savedAvatar });
+    }
+    setToast(res?.message || (savedAvatar ? 'ID badge photo uploaded.' : 'ID badge photo removed.'));
+    await loadAccounts();
+  };
 
   // Teaching assignments & leave state
   const [teachingAssignments, setTeachingAssignments] = useState([]);
@@ -129,13 +176,14 @@ export default function Settings() {
 
   const loadAccounts = async () => {
     try {
-      const [u, s, p, t, pr, du] = await Promise.all([
+      const [u, s, p, t, pr, du, pl] = await Promise.all([
         api('/admin-actions/accounts').catch(() => []),
         api('/students').catch(() => []),
         api('/parents').catch(() => []),
         api('/teachers').catch(() => []),
         api('/admin-actions/password-requests').catch(() => []),
-        api('/admin-actions/deleted-users').catch(() => [])
+        api('/admin-actions/deleted-users').catch(() => []),
+        api('/admin-actions/parent-links').catch(() => [])
       ]);
       setAccounts(Array.isArray(u) ? u : []);
       setStudents(Array.isArray(s) ? s : []);
@@ -143,6 +191,7 @@ export default function Settings() {
       setTeachers(Array.isArray(t) ? t : []);
       setPasswordRequests(Array.isArray(pr) ? pr : []);
       setDeletedUsers(Array.isArray(du) ? du : []);
+      setParentLinks(Array.isArray(pl) ? pl : []);
     } catch {}
   };
 
@@ -231,6 +280,49 @@ export default function Settings() {
     return counts;
   }, [leaveRequests]);
 
+  const isAccountDeleted = acc => acc.del_flg === 'Y';
+  const isAccountDisabled = acc => acc.del_flg !== 'Y' && acc.is_active === false;
+  const isAccountActive = acc => acc.del_flg !== 'Y' && acc.is_active !== false;
+  const isAccountInactive = acc => isAccountDisabled(acc) || isAccountDeleted(acc);
+
+  const activeAccountsList = useMemo(() => accounts.filter(isAccountActive), [accounts]);
+  const disabledAccountsList = useMemo(() => accounts.filter(isAccountDisabled), [accounts]);
+  const deletedAccountsList = useMemo(() => accounts.filter(isAccountDeleted), [accounts]);
+  const inactiveAccountsList = useMemo(() => accounts.filter(isAccountInactive), [accounts]);
+
+  const matchesAccountSearch = (acc, query) => {
+    if (!query) return true;
+    const linkedName = acc.linkedDetails?.name || '';
+    return [acc.username, acc.name, acc.role, linkedName, acc.password_status, acc.disabled_reason]
+      .some(value => String(value || '').toLowerCase().includes(query));
+  };
+
+  const accountsVisible = useMemo(() => {
+    const query = accountsSearch.trim().toLowerCase();
+    return accounts.filter(acc => {
+      if (accountFilter === 'active' && !isAccountActive(acc)) return false;
+      if (accountFilter === 'inactive' && !isAccountInactive(acc)) return false;
+      if (accountFilter === 'disabled' && !isAccountDisabled(acc)) return false;
+      if (accountFilter === 'deleted' && !isAccountDeleted(acc)) return false;
+      return matchesAccountSearch(acc, query);
+    });
+  }, [accounts, accountsSearch, accountFilter]);
+
+  const activeAccountsVisible = useMemo(() => {
+    const query = accountsSearch.trim().toLowerCase();
+    return activeAccountsList.filter(acc => matchesAccountSearch(acc, query));
+  }, [activeAccountsList, accountsSearch]);
+
+  const inactiveAccountsVisible = useMemo(() => {
+    const query = accountsSearch.trim().toLowerCase();
+    return accounts.filter(acc => {
+      if (accountFilter === 'disabled' && !isAccountDisabled(acc)) return false;
+      else if (accountFilter === 'deleted' && !isAccountDeleted(acc)) return false;
+      else if (!isAccountInactive(acc)) return false;
+      return matchesAccountSearch(acc, query);
+    });
+  }, [accounts, accountsSearch, accountFilter]);
+
   const loadAnnouncements = async () => {
     try {
       const data = await api('/announcements');
@@ -246,7 +338,7 @@ export default function Settings() {
   };
 
   useEffect(() => {
-    if (tab === 'accounts' && isAdmin) loadAccounts();
+    if ((tab === 'accounts' || tab === 'linking') && isAdmin) loadAccounts();
     if (tab === 'teaching') loadTeaching();
     if (tab === 'announcements') loadAnnouncements();
     if (tab === 'audit' && isAdmin) loadAudit();
@@ -324,8 +416,21 @@ export default function Settings() {
       await api('/admin-actions/link-parent', { method: 'POST', body });
       setToast('Parent linked to student.');
       setLinkParentModal(false);
+      loadAccounts();
     } catch (x) {
       setToast(x.message);
+    }
+  };
+
+  const handleDetachPrimaryAccount = async acc => {
+    if (!acc) return;
+    if (!window.confirm(`Detach primary profile link from @${acc.username}? The user login remains active.`)) return;
+    try {
+      const res = await api(`/admin-actions/users/${acc.id}/linked-resource`, { method: 'DELETE' });
+      setToast(res.message || `Detached profile from @${acc.username}.`);
+      loadAccounts();
+    } catch (x) {
+      setToast(x.message || 'Failed to detach profile.');
     }
   };
 
@@ -777,17 +882,17 @@ export default function Settings() {
             </div>
           )}
 
-          <div className="head" style={{ marginBottom: 16 }}>
+          <div className="head account-page-heading" style={{ marginBottom: 16 }}>
             <div>
               <h2>User Accounts & Security Credentials</h2>
-              <small className="muted">Manage logins, link parents to students, track del_flg (Y/N), and reset user passwords with database audit logging</small>
+              <small className="muted">Manage user logins, account status, deletion flags, and password security</small>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="account-page-actions">
               <button className="btn pr" onClick={openCreateAccountModal}>
-                ➕ Create account
+                + Create account
               </button>
-              <button className="btn" onClick={() => setLinkParentModal(true)}>
-                🔗 Link parent to child
+              <button type="button" className="btn" onClick={() => setTab('linking')}>
+                Resource Linking
               </button>
               <button
                 type="button"
@@ -795,38 +900,80 @@ export default function Settings() {
                 onClick={openDeletedAccountsModal}
                 title="View archived records and history of deleted user accounts"
               >
-                📜 Deleted Accounts History {Array.isArray(deletedUsers) && deletedUsers.length > 0 && <span className="bd" style={{ marginLeft: 6, fontSize: '0.72rem' }}>{deletedUsers.length}</span>}
+                Deleted accounts {Array.isArray(deletedUsers) && deletedUsers.length > 0 && <span className="bd r" style={{ marginLeft: 6, fontSize: '0.72rem' }}>{deletedUsers.length}</span>}
               </button>
             </div>
           </div>
 
-          {/* Deletion Status Filter Bar & Export Controls */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span className="muted" style={{ fontSize: '0.84rem', fontWeight: 600 }}>Filter by Del Flag:</span>
+          <div className="account-summary-grid">
+            <button type="button" className={`account-summary-card ${accountFilter === 'all' ? 'active' : ''}`} onClick={() => setAccountFilter('all')}>
+              <span>All accounts</span>
+              <strong>{accounts.length}</strong>
+            </button>
+            <button type="button" className={`account-summary-card ${accountFilter === 'active' ? 'active' : ''}`} onClick={() => setAccountFilter('active')}>
+              <span>Active</span>
+              <strong>{activeAccountsList.length}</strong>
+            </button>
+            <button type="button" className={`account-summary-card danger ${accountFilter === 'inactive' || accountFilter === 'disabled' || accountFilter === 'deleted' ? 'active' : ''}`} onClick={() => setAccountFilter('inactive')}>
+              <span>Inactive (Disabled / Deleted)</span>
+              <strong>{inactiveAccountsList.length}</strong>
+              <small className="muted" style={{ fontSize: '0.74rem', marginTop: 2 }}>
+                {disabledAccountsList.length} disabled · {deletedAccountsList.length} deleted
+              </small>
+            </button>
+            <button type="button" className="account-summary-card" onClick={() => setAccountsSearch('Reset Requested')}>
+              <span>Password requests</span>
+              <strong>{passwordRequests.filter(r => r.status === 'Pending').length}</strong>
+            </button>
+          </div>
+
+          {/* Account Status Filter Bar & Export Controls */}
+          <div className="account-toolbar">
+            <div className="account-filter-tabs" aria-label="Filter accounts by active or inactive status">
               <button
                 type="button"
-                className={`btn sm ${delFilter === 'all' ? 'pr' : ''}`}
-                onClick={() => setDelFilter('all')}
+                className={`account-filter-button ${accountFilter === 'all' ? 'active' : ''}`}
+                onClick={() => setAccountFilter('all')}
               >
                 All ({accounts.length})
               </button>
               <button
                 type="button"
-                className={`btn sm ${delFilter === 'N' ? 'pr' : ''}`}
-                onClick={() => setDelFilter('N')}
+                className={`account-filter-button ${accountFilter === 'active' ? 'active' : ''}`}
+                onClick={() => setAccountFilter('active')}
               >
-                Active / Not Deleted - N ({accounts.filter(a => a.del_flg !== 'Y').length})
+                Active ({activeAccountsList.length})
               </button>
               <button
                 type="button"
-                className={`btn sm ${delFilter === 'Y' ? 'pr' : ''}`}
-                onClick={() => setDelFilter('Y')}
-                style={delFilter === 'Y' ? { background: '#dc2626', borderColor: '#b91c1c', color: '#fff' } : {}}
+                className={`account-filter-button danger ${accountFilter === 'inactive' ? 'active' : ''}`}
+                onClick={() => setAccountFilter('inactive')}
               >
-                Deleted - Y ({accounts.filter(a => a.del_flg === 'Y').length})
+                Inactive ({inactiveAccountsList.length})
+              </button>
+              <button
+                type="button"
+                className={`account-filter-button danger ${accountFilter === 'disabled' ? 'active' : ''}`}
+                onClick={() => setAccountFilter('disabled')}
+              >
+                Disabled ({disabledAccountsList.length})
+              </button>
+              <button
+                type="button"
+                className={`account-filter-button danger ${accountFilter === 'deleted' ? 'active' : ''}`}
+                onClick={() => setAccountFilter('deleted')}
+              >
+                Deleted ({deletedAccountsList.length})
               </button>
             </div>
+            <SearchInput
+              value={accountsSearch}
+              onChange={e => setAccountsSearch(e.target.value)}
+              onClear={() => setAccountsSearch('')}
+              placeholder="Search username, name, role..."
+              ariaLabel="Search accounts"
+              wrapperStyle={{ width: 250, maxWidth: '100%' }}
+            />
             <ExportImportControls
               entityKey="accounts"
               title="User Accounts"
@@ -834,243 +981,321 @@ export default function Settings() {
                 { key: 'username', label: 'Username' },
                 { key: 'name', label: 'Full Name' },
                 { key: 'role', label: 'Role' },
-                { key: 'is_active', label: 'Active Status', format: a => a.del_flg === 'Y' ? 'Deleted' : a.is_active !== false ? 'Active' : 'Suspended' },
+                { key: 'is_active', label: 'Active Status', format: a => a.del_flg === 'Y' ? 'Deleted' : a.is_active !== false ? 'Active' : 'Disabled' },
                 { key: 'del_flg', label: 'Del Flag', format: a => a.del_flg || 'N' },
                 { key: 'linked_id', label: 'Linked ID', format: a => a.student_id ? `Student: ${a.student_id}` : a.teacher_id ? `Teacher: ${a.teacher_id}` : a.parent_id ? `Parent: ${a.parent_id}` : 'None' },
                 { key: 'password_reset_pending', label: 'Password Status', format: a => a.password_reset_pending ? 'Reset Pending' : 'Normal' },
                 { key: 'created_at', label: 'Created At', format: a => a.created_at ? new Date(a.created_at).toLocaleDateString() : '-' }
               ]}
-              data={accounts.filter(acc => {
-                if (delFilter === 'N') return acc.del_flg !== 'Y';
-                if (delFilter === 'Y') return acc.del_flg === 'Y';
-                return true;
-              })}
+              data={accountsVisible}
               canImport={false}
               notify={(msg, type) => setToast(msg)}
             />
           </div>
 
-          <div className="tw">
-            <table className="rt">
-              <thead>
-                <tr>
-                  <th>Username</th>
-                  <th>Name</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Del Flag</th>
-                  <th>Linked Resource</th>
-                  <th>Password Status (DB Label)</th>
-                  <th>Created</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accounts
-                  .filter(acc => {
-                    if (delFilter === 'N') return acc.del_flg !== 'Y';
-                    if (delFilter === 'Y') return acc.del_flg === 'Y';
-                    return true;
-                  })
-                  .map((acc, idx) => {
-                    const isSelf = (user?.id === acc.id) || (user?.username && acc.username.toLowerCase() === user.username.toLowerCase());
-                    const isDeleted = acc.del_flg === 'Y';
-                    const isActive = acc.is_active !== false && !isDeleted;
-
-                    return (
-                      <tr key={acc.id} style={{ opacity: isDeleted ? 0.7 : isActive ? 1 : 0.8, background: isDeleted ? 'rgba(239, 68, 68, 0.04)' : undefined }}>
-                        <td data-l="Username">
-                          <strong style={{ color: isDeleted ? '#dc2626' : isActive ? 'inherit' : 'var(--mu)', textDecoration: isDeleted ? 'line-through' : 'none' }}>
-                            {acc.username}
-                          </strong>
-                          {isSelf && <span className="bd y" style={{ marginLeft: 6, fontSize: '0.7rem' }}>You</span>}
-                          {isDeleted && <span className="bd r" style={{ marginLeft: 6, fontSize: '0.68rem', fontWeight: 700 }}>DELETED</span>}
-                        </td>
-                        <td data-l="Name">{acc.name}</td>
-                        <td data-l="Role">
-                          <Badge v={acc.role === 'admin' ? 'Active' : 'Scheduled'} /> {acc.role}
-                        </td>
-                        <td data-l="Status">
-                          {isDeleted ? (
-                            <div>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#dc2626', fontWeight: 600 }}>
-                                <Badge v="Suspended" /> Deleted
-                              </span>
-                              {acc.deleted_at && (
-                                <small style={{ display: 'block', fontSize: '0.72rem', color: '#dc2626', marginTop: 2 }}>
-                                  {new Date(acc.deleted_at).toLocaleDateString()}
-                                </small>
-                              )}
-                            </div>
-                          ) : isActive ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#16a34a', fontWeight: 600 }}>
-                              <Badge v="Active" /> Active
-                            </span>
-                          ) : (
-                            <div>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#dc2626', fontWeight: 600 }}>
-                                <Badge v="Suspended" /> Disabled
-                              </span>
-                              {acc.disabled_reason && (
-                                <small style={{ display: 'block', fontSize: '0.72rem', color: '#dc2626', marginTop: 2, maxWidth: 160 }} title={acc.disabled_reason}>
-                                  {acc.disabled_reason}
-                                </small>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td data-l="Del Flag" style={{ textAlign: 'center' }}>
-                          {isDeleted ? (
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                justifyContent: 'center',
-                                alignItems: 'center',
-                                minWidth: 28,
-                                background: '#fef2f2',
-                                color: '#dc2626',
-                                border: '1px solid #fca5a5',
-                                borderRadius: 4,
-                                padding: '2px 6px',
-                                fontSize: '0.85rem',
-                                fontWeight: 700,
-                                lineHeight: 1.2
-                              }}
-                              title={acc.deleted_at ? `Deleted at ${new Date(acc.deleted_at).toLocaleString()} by @${acc.deleted_by || 'admin'}${acc.deletion_reason ? ` (${acc.deletion_reason})` : ''}` : 'Deleted (Y)'}
-                            >
-                              Y
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                justifyContent: 'center',
-                                alignItems: 'center',
-                                minWidth: 28,
-                                background: '#f0fdf4',
-                                color: '#16a34a',
-                                border: '1px solid #86efac',
-                                borderRadius: 4,
-                                padding: '2px 6px',
-                                fontSize: '0.85rem',
-                                fontWeight: 700,
-                                lineHeight: 1.2
-                              }}
-                              title="Active account: not deleted (N)"
-                            >
-                              N
-                            </span>
-                          )}
-                        </td>
-                        <td data-l="Linked Resource">
-                          <div style={{ fontSize: '0.86rem' }}>
-                            {acc.teacher_id ? (
-                              <span>👨‍🏫 Teacher: <strong>{acc.linkedDetails?.name || acc.teacher_id}</strong> ({acc.teacher_id})</span>
-                            ) : acc.student_id ? (
-                              <span>🎓 Student: <strong>{acc.linkedDetails?.name || acc.student_id}</strong> ({acc.student_id}{acc.linkedDetails?.cls ? ` · ${acc.linkedDetails.cls}` : ''})</span>
-                            ) : acc.parent_id ? (
-                              <span>👪 Parent: <strong>{acc.parent_id}</strong></span>
-                            ) : (
-                              <span className="muted">— (Unlinked)</span>
-                            )}
-                          </div>
-                          {acc.parent_id && acc.children && acc.children.length > 0 && (
-                            <div style={{ fontSize: '0.74rem', color: 'var(--mu)', marginTop: 2 }}>
-                              Children: {acc.children.map(c => c.student_name || c.student_id).join(', ')}
-                            </div>
-                          )}
-                        </td>
-                        <td data-l="Password Status">
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              {acc.password_status === 'Reset by Admin' || acc.password_status === 'Reset by Admin (DB)' ? (
-                                <Badge v="Active" />
-                              ) : acc.password_status === 'Reset Requested' ? (
-                                <Badge v="Suspended" />
-                              ) : acc.password_status === 'Changed by User' ? (
-                                <Badge v="Active" />
-                              ) : (
-                                <Badge v="Scheduled" />
-                              )}
-                              <strong style={{ fontSize: '0.85rem' }}>
-                                {acc.password_status || 'Default'}
-                              </strong>
-                            </span>
-                            {acc.password_reset_by ? (
-                              <small className="muted" style={{ fontSize: '0.72rem' }}>
-                                Reset by {acc.password_reset_by} {acc.password_reset_at ? `(${new Date(acc.password_reset_at).toLocaleDateString()})` : ''}
-                              </small>
-                            ) : acc.password_status === 'Changed by User' ? (
-                              <small style={{ fontSize: '0.72rem', color: '#16a34a' }}>
-                                ✓ Changed by user
-                              </small>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td data-l="Created">{new Date(acc.created_at).toLocaleDateString()}</td>
-                        <td data-l="Actions">
-                          <select
-                            className="table-action-select"
-                            aria-label={`Actions for @${acc.username}`}
-                            value=""
-                            onChange={e => {
-                              const val = e.target.value;
-                              if (!val) return;
-                              if (val === 'reset_pwd') {
-                                setResetModalUser(acc);
-                                setResetPasswordInput('school123');
-                                setShowResetPwd(false);
-                              } else if (val === 'resources') {
-                                openResourceModal(acc);
-                              } else if (val === 'history') {
-                                openUserHistoryModal(acc);
-                              } else if (val === 'restore') {
-                                handleRestoreUser(acc);
-                              } else if (val === 'disable') {
-                                setStatusModalUser(acc);
-                                setStatusReasonInput('Administrative suspension');
-                              } else if (val === 'enable') {
-                                handleToggleUserStatus(acc, true);
-                              } else if (val === 'delete') {
-                                setDeleteModalUser(acc);
-                                setDeleteReasonInput('Administrative account deletion');
-                              }
-                            }}
-                          >
-                            <option value="" disabled hidden style={{ display: 'none' }}>---select---</option>
-                            {isDeleted ? (
-                              <>
-                                <option value="history">📜 History</option>
-                                <option value="restore">♻️ Restore (N)</option>
-                              </>
-                            ) : (
-                              <>
-                                <option value="reset_pwd">🔑 Reset Password</option>
-                                <option value="resources">⚙️ Resources</option>
-                                <option value="history">📜 History</option>
-                                {isActive ? (
-                                  <option value="disable" disabled={isSelf}>
-                                    {isSelf ? '🚫 Disable (Self)' : '🚫 Disable'}
-                                  </option>
-                                ) : (
-                                  <option value="enable">
-                                    ✅ Enable
-                                  </option>
-                                )}
-                                <option value="delete" disabled={isSelf}>
-                                  {isSelf ? '🗑️ Delete (Self)' : '🗑️ Delete (Y)'}
-                                </option>
-                              </>
-                            )}
-                          </select>
+          {(() => {
+            const renderAccountsTable = (rows, emptyMsg) => (
+              <div className="tw">
+                <table className="rt">
+                  <thead>
+                    <tr>
+                      <th>Username</th>
+                      <th>Name</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Del Flag</th>
+                      <th>Password status</th>
+                      <th>Created</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.length === 0 ? (
+                      <tr>
+                        <td colSpan="8" style={{ textAlign: 'center', padding: '28px 16px', color: 'var(--mu)' }}>
+                          {emptyMsg}
                         </td>
                       </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
+                    ) : rows.map(acc => {
+                      const isSelf = (user?.id === acc.id) || (user?.username && acc.username.toLowerCase() === user.username.toLowerCase());
+                      const isDeleted = isAccountDeleted(acc);
+                      const isActive = isAccountActive(acc);
+
+                      return (
+                        <tr key={acc.id} style={{ opacity: isDeleted ? 0.75 : isActive ? 1 : 0.85, background: isDeleted ? 'rgba(239, 68, 68, 0.04)' : !isActive ? 'rgba(245, 158, 11, 0.04)' : undefined }}>
+                          <td data-l="Username">
+                            <strong style={{ color: isDeleted ? '#dc2626' : isActive ? 'inherit' : 'var(--mu)', textDecoration: isDeleted ? 'line-through' : 'none' }}>
+                              {acc.username}
+                            </strong>
+                            {isSelf && <span className="bd y" style={{ marginLeft: 6, fontSize: '0.7rem' }}>You</span>}
+                            {isDeleted && <span className="bd r" style={{ marginLeft: 6, fontSize: '0.68rem', fontWeight: 700 }}>DELETED</span>}
+                          </td>
+                          <td data-l="Name">{acc.name}</td>
+                          <td data-l="Role">
+                            <Badge v={acc.role === 'admin' ? 'Active' : 'Scheduled'} /> {acc.role}
+                          </td>
+                          <td data-l="Status">
+                            {isDeleted ? (
+                              <div>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#dc2626', fontWeight: 600 }}>
+                                  <Badge v="Suspended" /> Deleted
+                                </span>
+                                {acc.deleted_at && (
+                                  <small style={{ display: 'block', fontSize: '0.72rem', color: '#dc2626', marginTop: 2 }}>
+                                    {new Date(acc.deleted_at).toLocaleDateString()}
+                                  </small>
+                                )}
+                              </div>
+                            ) : isActive ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#16a34a', fontWeight: 600 }}>
+                                <Badge v="Active" /> Active
+                              </span>
+                            ) : (
+                              <div>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#dc2626', fontWeight: 600 }}>
+                                  <Badge v="Suspended" /> Disabled
+                                </span>
+                                {acc.disabled_reason && (
+                                  <small style={{ display: 'block', fontSize: '0.72rem', color: '#dc2626', marginTop: 2, maxWidth: 160 }} title={acc.disabled_reason}>
+                                    {acc.disabled_reason}
+                                  </small>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td data-l="Del Flag" style={{ textAlign: 'center' }}>
+                            {isDeleted ? (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  justifyContent: 'center',
+                                  alignItems: 'center',
+                                  minWidth: 28,
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  border: '1px solid #fca5a5',
+                                  borderRadius: 4,
+                                  padding: '2px 6px',
+                                  fontSize: '0.85rem',
+                                  fontWeight: 700,
+                                  lineHeight: 1.2
+                                }}
+                                title={acc.deleted_at ? `Deleted at ${new Date(acc.deleted_at).toLocaleString()} by @${acc.deleted_by || 'admin'}${acc.deletion_reason ? ` (${acc.deletion_reason})` : ''}` : 'Deleted (Y)'}
+                              >
+                                Y
+                              </span>
+                            ) : (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  justifyContent: 'center',
+                                  alignItems: 'center',
+                                  minWidth: 28,
+                                  background: '#f0fdf4',
+                                  color: '#16a34a',
+                                  border: '1px solid #86efac',
+                                  borderRadius: 4,
+                                  padding: '2px 6px',
+                                  fontSize: '0.85rem',
+                                  fontWeight: 700,
+                                  lineHeight: 1.2
+                                }}
+                                title="Active account: not deleted (N)"
+                              >
+                                N
+                              </span>
+                            )}
+                          </td>
+                          <td data-l="Password Status">
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                {acc.password_status === 'Reset by Admin' || acc.password_status === 'Reset by Admin (DB)' ? (
+                                  <Badge v="Active" />
+                                ) : acc.password_status === 'Reset Requested' ? (
+                                  <Badge v="Suspended" />
+                                ) : acc.password_status === 'Changed by User' ? (
+                                  <Badge v="Active" />
+                                ) : (
+                                  <Badge v="Scheduled" />
+                                )}
+                                <strong style={{ fontSize: '0.85rem' }}>
+                                  {acc.password_status || 'Default'}
+                                </strong>
+                              </span>
+                              {acc.password_reset_by ? (
+                                <small className="muted" style={{ fontSize: '0.72rem' }}>
+                                  Reset by {acc.password_reset_by} {acc.password_reset_at ? `(${new Date(acc.password_reset_at).toLocaleDateString()})` : ''}
+                                </small>
+                              ) : acc.password_status === 'Changed by User' ? (
+                                <small style={{ fontSize: '0.72rem', color: '#16a34a' }}>
+                                  ✓ Changed by user
+                                </small>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td data-l="Created">{new Date(acc.created_at).toLocaleDateString()}</td>
+                          <td className="act" data-l="Actions">
+                            <ActionSelectMenu
+                              placeholder="--- Select ---"
+                              header={`@${acc.username}`}
+                              ariaLabel={`Actions for @${acc.username}`}
+                              items={
+                                isDeleted
+                                  ? [
+                                      {
+                                        key: 'history',
+                                        label: 'History',
+                                        icon: 'history',
+                                        tone: 'neutral',
+                                        onClick: () => openUserHistoryModal(acc)
+                                      },
+                                      {
+                                        key: 'restore',
+                                        label: 'Restore (N)',
+                                        icon: 'restore',
+                                        tone: 'enable',
+                                        onClick: () => handleRestoreUser(acc)
+                                      }
+                                    ]
+                                  : [
+                                      {
+                                        key: 'id_badge',
+                                        label: 'ID Badge',
+                                        icon: 'idBadge',
+                                        tone: 'badge',
+                                        onClick: () => openUserIdBadge(acc)
+                                      },
+                                      {
+                                        key: 'edit',
+                                        label: 'Edit / Resources',
+                                        icon: 'edit',
+                                        tone: 'edit',
+                                        onClick: () => openResourceModal(acc)
+                                      },
+                                      {
+                                        key: 'reset_pwd',
+                                        label: 'Reset Password',
+                                        icon: 'key',
+                                        tone: 'primary',
+                                        onClick: () => {
+                                          setResetModalUser(acc);
+                                          setResetPasswordInput('school123');
+                                          setShowResetPwd(false);
+                                        }
+                                      },
+                                      {
+                                        key: 'history',
+                                        label: 'History',
+                                        icon: 'history',
+                                        tone: 'neutral',
+                                        onClick: () => openUserHistoryModal(acc)
+                                      },
+                                      { divider: true },
+                                      isActive
+                                        ? {
+                                            key: 'disable',
+                                            label: isSelf ? 'Disable (Self)' : 'Disable',
+                                            icon: 'disable',
+                                            tone: 'disable',
+                                            disabled: isSelf,
+                                            title: isSelf ? 'Cannot disable your own active account' : `Disable @${acc.username}`,
+                                            onClick: () => {
+                                              setStatusModalUser(acc);
+                                              setStatusReasonInput('Administrative suspension');
+                                            }
+                                          }
+                                        : {
+                                            key: 'enable',
+                                            label: 'Enable',
+                                            icon: 'enable',
+                                            tone: 'enable',
+                                            onClick: () => handleToggleUserStatus(acc, true)
+                                          },
+                                      {
+                                        key: 'delete',
+                                        label: isSelf ? 'Delete (Self)' : 'Delete (Y)',
+                                        icon: 'delete',
+                                        tone: 'danger',
+                                        disabled: isSelf,
+                                        title: isSelf ? 'Cannot delete your own account' : `Delete @${acc.username}`,
+                                        onClick: () => {
+                                          setDeleteModalUser(acc);
+                                          setDeleteReasonInput('Administrative account deletion');
+                                        }
+                                      }
+                                    ]
+                              }
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+
+            const showActiveSection = accountFilter === 'all' || accountFilter === 'active';
+            const showInactiveSection = accountFilter === 'all' || accountFilter === 'inactive' || accountFilter === 'disabled' || accountFilter === 'deleted';
+            const inactiveTitle = accountFilter === 'disabled'
+              ? 'Disabled User Accounts'
+              : accountFilter === 'deleted'
+              ? 'Deleted User Accounts'
+              : 'Inactive User Accounts (Disabled & Deleted)';
+
+            return (
+              <>
+                {showActiveSection && (
+                  <div className="linking-section">
+                    <div className="linking-section-head">
+                      <div>
+                        <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span>Active Users</span>
+                          <span className="bd g">{activeAccountsVisible.length}</span>
+                        </h3>
+                        <small className="muted">Enabled user accounts with active login access</small>
+                      </div>
+                    </div>
+                    {renderAccountsTable(activeAccountsVisible, 'No active user accounts match the current filters.')}
+                  </div>
+                )}
+
+                {showInactiveSection && (
+                  <div className="linking-section" style={{ marginTop: showActiveSection ? 22 : 0 }}>
+                    <div className="linking-section-head">
+                      <div>
+                        <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span>{inactiveTitle}</span>
+                          <span className="bd r">{inactiveAccountsVisible.length}</span>
+                        </h3>
+                        <small className="muted">Disabled or deleted accounts blocked from signing in</small>
+                      </div>
+                    </div>
+                    {renderAccountsTable(inactiveAccountsVisible, 'No disabled or deleted user accounts match the current filters.')}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
+      )}
+
+      {/* Resource & Family Linking Module (Admin - Separated from User Accounts) */}
+      {tab === 'linking' && isAdmin && (
+        <ResourceLinkingTab
+          accounts={accounts}
+          parents={parents}
+          students={students}
+          parentLinks={parentLinks}
+          onOpenResourceModal={openResourceModal}
+          onDetachPrimary={handleDetachPrimaryAccount}
+          onOpenLinkParent={parentId => {
+            setLinkParentDefaultId(parentId || '');
+            setLinkParentModal(true);
+          }}
+          onDetachChild={handleDetachChild}
+          onGoToAccounts={() => setTab('accounts')}
+        />
       )}
 
       {/* Teaching Assignments & Leave (Page 3/4) */}
@@ -1579,7 +1804,7 @@ export default function Settings() {
 
       {/* Modal: Link Parent to Child */}
       {linkParentModal && (
-        <Modal title="Link Parent to Student (Many-to-Many)" onClose={() => setLinkParentModal(false)}>
+        <Modal title="Link Parent to Student (Many-to-Many)" onClose={() => { setLinkParentModal(false); setLinkParentDefaultId(''); }}>
           <form onSubmit={handleLinkParent} noValidate>
             <div className="fld">
               <label htmlFor="lp_stud">Student *</label>
@@ -1589,7 +1814,7 @@ export default function Settings() {
             </div>
             <div className="fld">
               <label htmlFor="lp_parent">Parent / Guardian *</label>
-              <select id="lp_parent" name="parentId" required>
+              <select id="lp_parent" name="parentId" required defaultValue={linkParentDefaultId || parents[0]?.id || ''}>
                 {parents.map(p => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
               </select>
             </div>
@@ -1604,7 +1829,7 @@ export default function Settings() {
               </label>
             </div>
             <div className="acts">
-              <button type="button" className="btn" onClick={() => setLinkParentModal(false)}>Cancel</button>
+              <button type="button" className="btn" onClick={() => { setLinkParentModal(false); setLinkParentDefaultId(''); }}>Cancel</button>
               <button className="btn pr">Save link</button>
             </div>
           </form>
@@ -2473,6 +2698,13 @@ export default function Settings() {
           onConfirm={handlePromoteClasses}
         />
       )}
+
+      <IdBadgeModal
+        badge={userBadgeData}
+        onClose={() => setUserBadgeData(null)}
+        canUpload={isAdmin}
+        onAvatarChange={handleUserBadgeAvatarChange}
+      />
 
       <Toast msg={toast} onDone={() => setToast('')} />
     </>

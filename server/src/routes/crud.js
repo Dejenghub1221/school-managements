@@ -38,6 +38,7 @@ function clean(k, body = {}) {
   if (missing.length) return { error: `Missing: ${missing.join(', ')}` };
   if (k === 'students'    && !data.status) data.status = 'Pending Payment';
   if (k === 'teachers'    && !data.status) data.status = 'Active';
+  if (k === 'parents'     && !data.status) data.status = 'Active';
   if (k === 'assignments' && !data.status) data.status = 'Open';
   if (k === 'exams'       && !data.status) data.status = 'Scheduled';
   if (k === 'fees') {
@@ -52,13 +53,13 @@ function clean(k, body = {}) {
 
 // ── column lists per table ────────────────────────────────────────────────────
 const COLS = {
-  students:    ['name','cls','gender','dob','phone','guardian','status','address','registration_status','discount_applied','discount_reason','discount_by','enrolled_at'],
-  teachers:    ['name','subject','classes','phone','email','status'],
+  students:    ['name','cls','gender','dob','phone','guardian','status','address','avatar','registration_status','discount_applied','discount_reason','discount_by','enrolled_at'],
+  teachers:    ['name','subject','classes','phone','email','status','avatar'],
   classes:     ['name','teacher','room'],
   subjects:    ['name','code'],
   exams:       ['name','cls','date','status'],
   assignments: ['title','subject','cls','due','status','teacher_id'],
-  parents:     ['name','phone','email'],
+  parents:     ['name','phone','email','status','avatar'],
   library:     ['title','author','copies','issued'],
   fees:        ['student','amount','paid','term','date','status','original_amount','discount','discount_reason','discount_approved_by'],
 };
@@ -375,6 +376,11 @@ export function setupCrud(app) {
              ON CONFLICT (student_id, parent_id) DO UPDATE SET is_primary=true`,
             [req.params.id, data.guardian]
           );
+        }
+
+        if (req.body.avatar !== undefined && (k === 'students' || k === 'teachers' || k === 'parents')) {
+          const fkCol = k === 'students' ? 'student_id' : k === 'teachers' ? 'teacher_id' : 'parent_id';
+          await pool.query(`UPDATE users SET avatar=$1, updated_at=NOW() WHERE ${fkCol}=$2`, [data.avatar ?? null, req.params.id]).catch(() => {});
         }
 
         await auditLog(req.user.username, req.user.role, 'UPDATE', k, req.params.id, data);

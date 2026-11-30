@@ -47,7 +47,7 @@ export const ENT = {
       { k: 'classes', l: 'Assigned classes', t: 'checks', o: CLS },
       { k: 'phone', l: 'Phone', t: 'tel', req: 1 },
       { k: 'email', l: 'Email', t: 'email' },
-      { k: 'status', l: 'Status', t: 'select', o: ['Active', 'On leave'], req: 1, def: 'Active' }
+      { k: 'status', l: 'Status', t: 'select', o: ['Active', 'On leave', 'Inactive'], req: 1, def: 'Active' }
     ]
   },
   classes: {
@@ -124,12 +124,14 @@ export const ENT = {
       ['name', 'Name'],
       ['phone', 'Phone'],
       ['email', 'Email'],
-      ['ch', 'Children', (r, x) => (x.students || []).filter(s => s.guardian === r.id).map(s => s.name).join(', ') || 'None linked']
+      ['ch', 'Children', (r, x) => (x.students || []).filter(s => s.guardian === r.id).map(s => s.name).join(', ') || 'None linked'],
+      ['status', 'Status']
     ],
     fields: [
       { k: 'name', l: 'Full name', req: 1 },
       { k: 'phone', l: 'Phone', t: 'tel', req: 1 },
-      { k: 'email', l: 'Email', t: 'email' }
+      { k: 'email', l: 'Email', t: 'email' },
+      { k: 'status', l: 'Status', t: 'select', o: ['Active', 'Inactive'], req: 1, def: 'Active' }
     ]
   },
   library: {

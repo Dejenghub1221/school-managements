@@ -5,7 +5,7 @@ import { AuthProvider } from './context/AuthContext.jsx';
 import { SettingsProvider } from './context/SettingsContext.jsx';
 import { LangProvider } from './context/LangContext.jsx';
 import App from './App.jsx';
-import './styles.css';
+import './styles/styles.css';
 
 class ErrorBoundary extends Component {
   constructor(props) {

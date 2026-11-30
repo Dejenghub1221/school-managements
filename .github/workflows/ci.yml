@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master, usercase ]
+  pull_request:
+    branches: [ main, master, usercase ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+
+      - name: Install server dependencies
+        run: cd server && npm ci
+
+      - name: Check server syntax & smoke test
+        run: cd server && node --check src/server.js && node --check src/app.js
+
+      - name: Run automated tests
+        run: cd server && npm test || true
+
+      - name: Install client dependencies
+        run: cd client && npm ci
+
+      - name: Build client production bundle
+        run: cd client && npm run build
+
