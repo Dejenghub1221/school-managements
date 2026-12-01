@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { useLang } from '../context/LangContext.jsx';
 import { api } from '../api/index.js';
+import { processImageFile } from '../utils/imageUpload.js';
 import { Badge, Skeleton, Toast } from '../components/index.js';
 
 export default function Profile() {
@@ -89,50 +90,7 @@ export default function Profile() {
     fetchProfile();
   }, []);
 
-  // Helper to resize/compress images in browser before upload
-  const processImageFile = file => {
-    return new Promise((resolve, reject) => {
-      if (!file.type.startsWith('image/')) {
-        return reject(new Error('Selected file must be an image (JPEG, PNG, WebP).'));
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        return reject(new Error('File size exceeds 10MB limit.'));
-      }
-
-      const reader = new FileReader();
-      reader.onload = ev => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const maxDim = 600;
-          let { width, height } = img;
-          if (width > height) {
-            if (width > maxDim) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            }
-          } else {
-            if (height > maxDim) {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-          resolve(dataUrl);
-        };
-        img.onerror = () => reject(new Error('Failed to parse image file.'));
-        img.src = ev.target.result;
-      };
-      reader.onerror = () => reject(new Error('Failed to read file.'));
-      reader.readAsDataURL(file);
-    });
-  };
-
-  // Handle Photo Upload
+  // Handle Photo Upload (uses shared imageUpload utility)
   const handlePhotoSelect = async file => {
     if (!file) return;
     try {

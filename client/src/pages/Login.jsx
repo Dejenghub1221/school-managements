@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { api } from '../api/index.js';
-import { Modal } from '../components/Modal.jsx';
+import { Modal } from '../components/index.js';
 
 export default function Login() {
   const { login } = useAuth();

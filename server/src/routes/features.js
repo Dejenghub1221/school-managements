@@ -652,7 +652,7 @@ router.post('/admin-actions/fee-structure', allow('fees', 'w'), async (req, res,
 router.get('/admin-actions/accounts', allow('settings'), async (req, res, next) => {
   try {
     const { rows: users } = await pool.query(
-      `SELECT u.id, u.username, u.role, u.name, u.email, u.phone, u.teacher_id, u.student_id, u.parent_id,
+      `SELECT u.id, u.username, u.role, u.name, u.email, u.phone, u.avatar, u.teacher_id, u.student_id, u.parent_id,
               COALESCE(u.is_active, true) AS is_active,
               u.disabled_at, u.disabled_by, u.disabled_reason,
               COALESCE(u.del_flg, 'N') AS del_flg,
@@ -874,6 +874,58 @@ router.put('/admin-actions/users/:id/resources', allow('settings', 'w'), async (
       success: true,
       message: `Resources updated successfully for user @${user.username}.`,
       user: updated[0]
+    });
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin-actions/users/:id/avatar — upload or remove ID badge / profile photo for a user account
+router.post('/admin-actions/users/:id/avatar', allow('settings', 'w'), async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Access denied: Only administrators can update user account photos.' });
+    }
+    const { id } = req.params;
+    const { avatar } = req.body || {};
+
+    if (avatar && typeof avatar !== 'string') {
+      return res.status(400).json({ error: 'Invalid avatar data format.' });
+    }
+    if (avatar && avatar.length > 12 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Image exceeds maximum allowed size (8MB).' });
+    }
+
+    const { rows: existing } = await pool.query(
+      `SELECT id, username, teacher_id, student_id, parent_id FROM users WHERE id = $1 OR LOWER(username) = LOWER($1)`,
+      [id]
+    );
+    if (!existing.length) {
+      return res.status(404).json({ error: `User '${id}' not found.` });
+    }
+
+    const target = existing[0];
+    const nextAvatar = avatar || null;
+
+    await pool.query(
+      `UPDATE users SET avatar = $1, updated_at = NOW() WHERE id = $2`,
+      [nextAvatar, target.id]
+    );
+
+    if (target.student_id) {
+      await pool.query(`UPDATE students SET avatar = $1 WHERE id = $2`, [nextAvatar, target.student_id]).catch(() => {});
+    } else if (target.teacher_id) {
+      await pool.query(`UPDATE teachers SET avatar = $1 WHERE id = $2`, [nextAvatar, target.teacher_id]).catch(() => {});
+    } else if (target.parent_id) {
+      await pool.query(`UPDATE parents SET avatar = $1 WHERE id = $2`, [nextAvatar, target.parent_id]).catch(() => {});
+    }
+
+    await auditLog(req.user.username, 'admin', nextAvatar ? 'UPLOAD_USER_AVATAR' : 'REMOVE_USER_AVATAR', 'users', target.id, {
+      username: target.username
+    });
+
+    res.json({
+      success: true,
+      avatar: nextAvatar,
+      message: nextAvatar ? `ID badge photo updated for @${target.username}.` : `ID badge photo removed for @${target.username}.`
     });
   } catch (err) { next(err); }
 });
@@ -1160,6 +1212,22 @@ router.get('/admin-actions/users/:id/history', allow('settings'), async (req, re
       user: u,
       history: auditRows
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin-actions/parent-links — list all parent-child links
+router.get('/admin-actions/parent-links', allow('settings'), async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT sp.id, sp.parent_id, sp.student_id, sp.relationship, sp.is_primary,
+              p.name AS parent_name, p.phone AS parent_phone,
+              s.name AS student_name, s.cls AS student_cls, s.status AS student_status
+       FROM student_parents sp
+       JOIN parents p ON p.id = sp.parent_id
+       JOIN students s ON s.id = sp.student_id
+       ORDER BY p.name, s.name`
+    );
+    res.json(rows);
   } catch (err) { next(err); }
 });
 

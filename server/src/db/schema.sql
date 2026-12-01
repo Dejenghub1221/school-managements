@@ -22,10 +22,12 @@ DROP TABLE IF EXISTS settings    CASCADE;
 
 -- ── parents ──────────────────────────────────────────────────
 CREATE TABLE parents (
-  id    TEXT PRIMARY KEY,          -- e.g. P01
-  name  TEXT NOT NULL,
-  phone TEXT,
-  email TEXT
+  id     TEXT PRIMARY KEY,         -- e.g. P01
+  name   TEXT NOT NULL,
+  phone  TEXT,
+  email  TEXT,
+  status TEXT DEFAULT 'Active',
+  avatar TEXT
 );
 
 -- ── teachers ─────────────────────────────────────────────────
@@ -36,7 +38,8 @@ CREATE TABLE teachers (
   classes TEXT[],                  -- e.g. {7A,8B}
   phone   TEXT,
   email   TEXT,
-  status  TEXT DEFAULT 'Active'
+  status  TEXT DEFAULT 'Active',
+  avatar  TEXT
 );
 
 -- ── students ─────────────────────────────────────────────────
@@ -49,7 +52,8 @@ CREATE TABLE students (
   phone    TEXT,
   guardian TEXT REFERENCES parents(id) ON DELETE SET NULL,
   status   TEXT DEFAULT 'Active',
-  address  TEXT
+  address  TEXT,
+  avatar   TEXT
 );
 
 -- ── classes ──────────────────────────────────────────────────

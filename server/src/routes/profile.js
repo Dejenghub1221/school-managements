@@ -463,9 +463,18 @@ router.post('/avatar', async (req, res, next) => {
     const { rows } = await pool.query(
       `UPDATE users SET avatar = $1, updated_at = NOW()
        WHERE username = $2 OR id = $3
-       RETURNING avatar`,
+       RETURNING avatar, student_id, teacher_id, parent_id`,
       [avatar || null, username, userId]
     );
+
+    const updated = rows[0];
+    if (updated?.student_id) {
+      await pool.query(`UPDATE students SET avatar = $1 WHERE id = $2`, [avatar || null, updated.student_id]).catch(() => {});
+    } else if (updated?.teacher_id) {
+      await pool.query(`UPDATE teachers SET avatar = $1 WHERE id = $2`, [avatar || null, updated.teacher_id]).catch(() => {});
+    } else if (updated?.parent_id) {
+      await pool.query(`UPDATE parents SET avatar = $1 WHERE id = $2`, [avatar || null, updated.parent_id]).catch(() => {});
+    }
 
     await auditLog(username, role, avatar ? 'UPLOAD_AVATAR' : 'REMOVE_AVATAR', 'users', userId);
 

@@ -3,7 +3,7 @@ import { api } from '../api/index.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { Icon } from '../icons.jsx';
-import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast } from '../components/index.js';
+import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, SearchInput } from '../components/index.js';
 
 const SUBJECTS = ['All', 'Mathematics', 'English', 'Science', 'History', 'Geography', 'ICT'];
 const CLASSES = ['All', '7A', '7B', '8A', '8B', '9A', '9B'];
@@ -1296,12 +1296,13 @@ export default function Lms() {
       {/* Toolbar & Filters */}
       <div className="lms-toolbar">
         <div className="lms-filters">
-          <input
-            type="search"
-            className="lms-search-input"
+          <SearchInput
             placeholder="Search courses or topics..."
+            ariaLabel="Search courses or topics"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onClear={() => setSearch('')}
+            wrapperStyle={{ flex: '1 1 260px', minWidth: '220px' }}
           />
 
           <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)}>

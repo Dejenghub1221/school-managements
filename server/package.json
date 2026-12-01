@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "build": "npm install --prefix ../client && npm run build --prefix ../client",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "node --test tests/unit/*.test.js tests/integration/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

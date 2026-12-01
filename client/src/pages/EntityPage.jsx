@@ -3,7 +3,7 @@ import { api } from '../api/index.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { ENT } from '../config/entities.js';
-import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, StudentProfile, Icon, ExportImportControls, StudentRegistrationFeeModal, ConfirmPaymentModal, PaymentReceiptModal } from '../components/index.js';
+import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, StudentProfile, Icon, ExportImportControls, StudentRegistrationFeeModal, ConfirmPaymentModal, PaymentReceiptModal, SearchInput, IdBadgeModal } from '../components/index.js';
 
 const PER = 8;
 
@@ -140,6 +140,8 @@ export default function EntityPage({ k }) {
   const [submitting, setSubmitting] = useState(false);
   const [gradeModal, setGradeModal] = useState(null);
   const [reportCard, setReportCard] = useState(null);
+  const [badgeData, setBadgeData] = useState(null);
+  const [statusBusyId, setStatusBusyId] = useState(null);
 
   const load = useCallback(async () => {
     setErr('');
@@ -305,6 +307,91 @@ export default function EntityPage({ k }) {
     }
   };
 
+  const supportsIdBadge = k === 'students' || k === 'teachers' || k === 'parents';
+  const supportsStatusToggle = k === 'students' || k === 'teachers' || k === 'parents';
+
+  const openIdBadge = row => {
+    if (k === 'students') {
+      const guardianName = (rels.parents || []).find(p => p.id === row.guardian)?.name || row.guardian || '—';
+      setBadgeData({
+        entityLabel: 'Student',
+        id: row.id,
+        name: row.name,
+        status: row.status || 'Active',
+        subtitle: row.cls ? `Class ${row.cls}` : '',
+        avatar: row.avatar || null,
+        details: [
+          ['Class', row.cls || '—'],
+          ['Gender', row.gender || '—'],
+          ['Contact', row.phone || '—'],
+          ['Parent / Guardian', guardianName],
+          ['Date of Birth', row.dob || '—'],
+          ['Address', row.address || '—']
+        ]
+      });
+    } else if (k === 'teachers') {
+      setBadgeData({
+        entityLabel: 'Teacher',
+        id: row.id,
+        name: row.name,
+        status: row.status || 'Active',
+        subtitle: row.subject || '',
+        avatar: row.avatar || null,
+        details: [
+          ['Subject', row.subject || '—'],
+          ['Assigned Classes', (row.classes || []).join(', ') || '—'],
+          ['Phone', row.phone || '—'],
+          ['Email', row.email || '—']
+        ]
+      });
+    } else if (k === 'parents') {
+      const childrenNames = (rels.students || [])
+        .filter(s => s.guardian === row.id)
+        .map(s => `${s.name} (${s.cls || s.id})`)
+        .join(', ');
+      setBadgeData({
+        entityLabel: 'Parent / Guardian',
+        id: row.id,
+        name: row.name,
+        status: row.status || 'Active',
+        subtitle: 'Family Portal',
+        avatar: row.avatar || null,
+        details: [
+          ['Phone', row.phone || '—'],
+          ['Email', row.email || '—'],
+          ['Linked Children', childrenNames || 'None linked']
+        ]
+      });
+    }
+  };
+
+  const handleBadgeAvatarChange = async nextAvatar => {
+    if (!badgeData?.id) return;
+    await api(`/${k}/${badgeData.id}`, {
+      method: 'PUT',
+      body: { avatar: nextAvatar }
+    });
+    setBadgeData(prev => (prev ? { ...prev, avatar: nextAvatar } : null));
+    setToast(nextAvatar ? 'ID badge photo uploaded.' : 'ID badge photo removed.');
+    await load();
+  };
+
+  const toggleEntityStatus = async row => {
+    const currentStatus = row.status || 'Active';
+    const isDisabled = currentStatus === 'Inactive' || currentStatus === 'Suspended' || currentStatus === 'Disabled';
+    const nextStatus = isDisabled ? 'Active' : 'Inactive';
+    setStatusBusyId(row.id);
+    try {
+      await api(`/${k}/${row.id}`, { method: 'PUT', body: { status: nextStatus } });
+      setToast(`${row.name || cfg.title} ${isDisabled ? 'enabled (Active)' : 'disabled (Inactive)'}.`);
+      await load();
+    } catch (x) {
+      setToast(x.message);
+    } finally {
+      setStatusBusyId(null);
+    }
+  };
+
   if (selectedProfile) {
     return (
       <>
@@ -398,12 +485,12 @@ export default function EntityPage({ k }) {
       </div>
 
       <div className="tb">
-        <input
-          type="search"
+        <SearchInput
           placeholder={`Search ${cfg.label.toLowerCase()}`}
-          aria-label={`Search ${cfg.label.toLowerCase()}`}
+          ariaLabel={`Search ${cfg.label.toLowerCase()}`}
           value={q}
           onChange={e => { setQ(e.target.value); setPg(1); }}
+          onClear={() => { setQ(''); setPg(1); }}
         />
         {cfg.flt && (
           <select aria-label={`Filter by ${cfg.flt}`} value={f} onChange={e => { setF(e.target.value); setPg(1); }}>
@@ -417,7 +504,11 @@ export default function EntityPage({ k }) {
           columns={cfg.cols.map(c => ({
             key: c[0],
             label: c[1],
-            format: c[2] ? r => String(c[2](r, rels) ?? '') : undefined
+            format: c[2]
+              ? r => String(c[2](r, rels) ?? '')
+              : c[0] === 'status'
+              ? r => String(r.status || 'Active')
+              : undefined
           }))}
           data={list}
           fields={cfg.fields}
@@ -456,7 +547,7 @@ export default function EntityPage({ k }) {
                     {cfg.cols.map(c => (
                       <td key={c[0]} data-l={c[1]}>
                         {c[0] === 'status' ? (
-                          <Badge v={r.status} />
+                          <Badge v={r.status || 'Active'} />
                         ) : (
                           String(cell(c, r) ?? '')
                         )}
@@ -508,43 +599,75 @@ export default function EntityPage({ k }) {
                           </button>
                         )}
 
+                        {supportsIdBadge && (
+                          <button
+                            type="button"
+                            className="act-pill act-pill-badge"
+                            title={`ID Badge for ${r.name || cfg.title}`}
+                            aria-label={`ID Badge for ${r.name || cfg.title}`}
+                            onClick={() => openIdBadge(r)}
+                          >
+                            <Icon name="idBadge" />
+                            <span>ID Badge</span>
+                          </button>
+                        )}
+
                         {cfg.hasProfile && (
                           <button
                             type="button"
-                            className="btn sm icon-btn view-btn"
-                            title="View"
+                            className="act-pill act-pill-view"
+                            title={`View ${r.name || cfg.title} profile`}
                             aria-label={`View ${r.name || cfg.title}`}
                             onClick={() => viewProfile(r.id)}
                           >
                             <Icon name="view" />
+                            <span>View</span>
                           </button>
                         )}
                         {!cfg.hasProfile && (
                           <button
                             type="button"
-                            className="btn sm icon-btn view-btn"
-                            title="View"
+                            className="act-pill act-pill-view"
+                            title={`View ${r.name || cfg.title} details`}
                             aria-label={`View ${r.name || cfg.title}`}
                             onClick={() => setModal({ type: 'view', row: r })}
                           >
                             <Icon name="view" />
+                            <span>View</span>
                           </button>
                         )}
                         {write && (
                           <>
                             <button
                               type="button"
-                              className="btn sm icon-btn edit-btn"
-                              title="Edit"
+                              className="act-pill act-pill-edit"
+                              title={`Edit ${r.name || cfg.title}`}
                               aria-label={`Edit ${r.name || cfg.title}`}
                               onClick={() => setModal({ type: 'form', row: r })}
                             >
                               <Icon name="edit" />
+                              <span>Edit</span>
                             </button>
+                            {supportsStatusToggle && !(k === 'students' && r.status === 'Pending Payment') && (() => {
+                              const st = r.status || 'Active';
+                              const isDisabled = st === 'Inactive' || st === 'Suspended' || st === 'Disabled';
+                              return (
+                                <button
+                                  type="button"
+                                  className={`act-pill ${isDisabled ? 'act-pill-enable' : 'act-pill-disable'}`}
+                                  disabled={statusBusyId === r.id}
+                                  title={isDisabled ? `Enable ${r.name || cfg.title}` : `Disable ${r.name || cfg.title}`}
+                                  aria-label={isDisabled ? `Enable ${r.name || cfg.title}` : `Disable ${r.name || cfg.title}`}
+                                  onClick={() => toggleEntityStatus(r)}
+                                >
+                                  <span>{statusBusyId === r.id ? 'Saving…' : isDisabled ? 'Enable' : 'Disable'}</span>
+                                </button>
+                              );
+                            })()}
                             <button
                               type="button"
-                              className="btn sm icon-btn del-btn"
-                              title="Delete"
+                              className="act-trash"
+                              title={`Delete ${r.name || cfg.title}`}
                               aria-label={`Delete ${r.name || cfg.title}`}
                               onClick={() => setModal({ type: 'del', row: r })}
                             >
@@ -855,6 +978,13 @@ export default function EntityPage({ k }) {
           onClose={() => setReceiptToView(null)}
         />
       )}
+
+      <IdBadgeModal
+        badge={badgeData}
+        onClose={() => setBadgeData(null)}
+        canUpload={write}
+        onAvatarChange={handleBadgeAvatarChange}
+      />
 
       <Toast msg={toast} onDone={() => setToast('')} />
     </>

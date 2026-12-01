@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/index.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { SUB } from '../config/entities.js';
-import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, CsvModal, Icon, ExportImportControls } from '../components/index.js';
+import { Badge, Empty, Modal, ConfirmModal, Skeleton, Toast, CsvModal, Icon, ExportImportControls, SearchInput } from '../components/index.js';
 
 export default function Exams() {
   const { user, can } = useAuth();
@@ -230,12 +230,12 @@ export default function Exams() {
             )}
           </div>
           <div className="tb">
-            <input
-              type="search"
+            <SearchInput
               placeholder="Search exams"
-              aria-label="Search exams"
+              ariaLabel="Search exams"
               value={examQ}
               onChange={e => setExamQ(e.target.value)}
+              onClear={() => setExamQ('')}
             />
             <select
               aria-label="Filter by status"
@@ -306,16 +306,17 @@ export default function Exams() {
                           <div className="act-group">
                             <button
                               type="button"
-                              className="btn sm icon-btn edit-btn"
+                              className="act-pill act-pill-edit"
                               title="Edit"
                               aria-label={`Edit exam ${e.name}`}
                               onClick={() => setExamModal({ type: 'form', row: e })}
                             >
                               <Icon name="edit" />
+                              <span>Edit</span>
                             </button>
                             <button
                               type="button"
-                              className="btn sm icon-btn del-btn"
+                              className="act-trash"
                               title="Delete"
                               aria-label={`Delete exam ${e.name}`}
                               onClick={() => setExamModal({ type: 'del', row: e })}

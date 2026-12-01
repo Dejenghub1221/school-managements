@@ -65,6 +65,13 @@ export async function migrateUserSecuritySchema() {
       UPDATE public.users
       SET del_flg = 'N'
       WHERE del_flg IS NULL;
+
+      ALTER TABLE public.parents
+      ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'Active';
+
+      UPDATE public.parents
+      SET status = 'Active'
+      WHERE status IS NULL;
     `);
     console.log('✅ User security and password reset schema verified in database.');
   } catch (err) {

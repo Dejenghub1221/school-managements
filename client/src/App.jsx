@@ -1,24 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext.jsx';
 import { useSettings } from './context/SettingsContext.jsx';
 import { useLang } from './context/LangContext.jsx';
 import { Icon } from './icons.jsx';
 import { Notifications, UserProfileMenu } from './components/index.js';
+import { AppRoutes } from './routes/AppRoutes.jsx';
 import Login from './pages/Login.jsx';
-import Dashboard from './pages/Dashboard.jsx';
-import EntityPage from './pages/EntityPage.jsx';
-import Attendance from './pages/Attendance.jsx';
-import Exams from './pages/Exams.jsx';
-import Fees from './pages/Fees.jsx';
-import Timetable from './pages/Timetable.jsx';
-import Reports from './pages/Reports.jsx';
-import Settings from './pages/Settings.jsx';
-import Profile from './pages/Profile.jsx';
-import Lms from './pages/Lms.jsx';
-import ParentApp from './pages/ParentApp.jsx';
-import StudentApp from './pages/StudentApp.jsx';
-import TeacherApp from './pages/TeacherApp.jsx';
 
 const NAV = [
   ['dashboard', 'dashboard', '/'],
@@ -55,16 +43,28 @@ const NAV_BY_ROLE = {
   parent:  ['dashboard', 'lms', 'exams', 'assignments', 'timetable', 'fees', 'attendance']
 };
 
-function Guard({ k, children }) {
-  const { see } = useAuth();
-  return see(k) ? children : <Navigate to="/" replace />;
-}
-
 function Layout() {
   const { user, logout, switchRole, see, can } = useAuth();
   const { settings, updateSettings } = useSettings();
   const { t, lang, switchLang } = useLang();
   const [open, setOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = e => {
+      setIsDesktop(e.matches);
+      if (e.matches) setOpen(false);
+    };
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem('sidebar_collapsed') === 'true';
@@ -87,8 +87,11 @@ function Layout() {
 
   const settingsSubItems = [
     { id: 'general', label: 'General' },
-    ...(user?.role === 'admin' ? [{ id: 'accounts', label: 'Accounts & Linking' }] : []),
-    ...(user?.role === 'admin' ? [{ id: 'teaching', label: 'Teaching & Staff Leave' }] : []),
+    ...(user?.role === 'admin' ? [
+      { id: 'accounts', label: 'User Accounts' },
+      { id: 'linking', label: 'Resource Linking' },
+      { id: 'teaching', label: 'Teaching & Staff Leave' }
+    ] : []),
     { id: 'announcements', label: 'Announcements' },
     ...(user?.role === 'admin' ? [
       { id: 'promotion', label: 'Class Promotion' },
@@ -193,7 +196,7 @@ function Layout() {
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             onClick={() => {
-              if (window.innerWidth < 1024) {
+              if (!isDesktop) {
                 setOpen(false);
               } else {
                 toggleCollapsed();
@@ -260,7 +263,7 @@ function Layout() {
                             to={`/settings?tab=${sub.id}`}
                             className={`side-sublink ${isSubActive ? 'active' : ''}`}
                             onClick={() => {
-                              if (window.innerWidth < 1024) setOpen(false);
+                              if (!isDesktop) setOpen(false);
                             }}
                           >
                             <span className="side-sublink-bullet">•</span>
@@ -302,11 +305,11 @@ function Layout() {
             className="top-menu-btn"
             id="mb"
             aria-controls="side"
-            aria-expanded={window.innerWidth < 1024 ? open : !collapsed}
+            aria-expanded={!isDesktop ? open : !collapsed}
             aria-label="Toggle navigation menu"
             title="Toggle navigation menu"
             onClick={() => {
-              if (window.innerWidth < 1024) {
+              if (!isDesktop) {
                 setOpen(o => !o);
               } else {
                 toggleCollapsed();
@@ -356,29 +359,7 @@ function Layout() {
         </header>
 
         <main id="main" tabIndex="-1">
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/teacher-app" element={<Guard k="teacherApp"><TeacherApp /></Guard>} />
-            <Route path="/student-app" element={<Guard k="studentApp"><StudentApp /></Guard>} />
-            <Route path="/family-portal" element={<Guard k="familyPortal"><ParentApp /></Guard>} />
-            <Route path="/parent-app" element={<Guard k="familyPortal"><ParentApp /></Guard>} />
-            <Route path="/profile" element={<Profile />} />
-            <Route path="/lms/*" element={<Guard k="lms"><Lms /></Guard>} />
-            <Route path="/students" element={<Guard k="students"><EntityPage k="students" /></Guard>} />
-            <Route path="/teachers" element={<Guard k="teachers"><EntityPage k="teachers" /></Guard>} />
-            <Route path="/classes" element={<Guard k="classes"><EntityPage k="classes" /></Guard>} />
-            <Route path="/subjects" element={<Guard k="subjects"><EntityPage k="subjects" /></Guard>} />
-            <Route path="/attendance" element={<Guard k="attendance"><Attendance /></Guard>} />
-            <Route path="/exams" element={<Guard k="exams"><Exams /></Guard>} />
-            <Route path="/assignments" element={<Guard k="assignments"><EntityPage k="assignments" /></Guard>} />
-            <Route path="/fees" element={<Guard k="fees"><Fees /></Guard>} />
-            <Route path="/parents" element={<Guard k="parents"><EntityPage k="parents" /></Guard>} />
-            <Route path="/timetable" element={<Guard k="timetable"><Timetable /></Guard>} />
-            <Route path="/library" element={<Guard k="library"><EntityPage k="library" /></Guard>} />
-            <Route path="/reports" element={<Guard k="reports"><Reports /></Guard>} />
-            <Route path="/settings" element={<Guard k="settings"><Settings /></Guard>} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <AppRoutes />
         </main>
         <footer className="app-footer">
           <span>© {new Date().getFullYear()} School-Management SC. {t('allRights')}</span>
